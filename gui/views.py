@@ -1863,7 +1863,7 @@ def open_channel_form(request):
                         error_msg = error[details_index:debug_error_index]
                         messages.error(request, 'Error connecting to new peer: ' + error_msg)
                 if connected:
-                    for response in stub.OpenChannel(ln.OpenChannelRequest(node_pubkey=bytes.fromhex(peer_pubkey), local_funding_amount=form.cleaned_data['local_amt'], sat_per_byte=form.cleaned_data['sat_per_byte'])):
+                    for response in stub.OpenChannel(ln.OpenChannelRequest(node_pubkey=bytes.fromhex(peer_pubkey), local_funding_amount=form.cleaned_data['local_amt'], sat_per_vbyte=form.cleaned_data['sat_per_byte'])):
                         messages.success(request, 'Channel created! Funding TXID: ' + str(response.chan_pending.txid[::-1].hex()) + ':' + str(response.chan_pending.output_index))
                         break
             except Exception as e:
@@ -1905,7 +1905,7 @@ def close_channel_form(request):
                             messages.success(request, 'Channel force closed! Closing TXID: ' + str(response.close_pending.txid[::-1].hex()) + ':' + str(response.close_pending.output_index))
                             break
                     else:
-                        for response in stub.CloseChannel(ln.CloseChannelRequest(channel_point=channel_point, sat_per_byte=target_fee)):
+                        for response in stub.CloseChannel(ln.CloseChannelRequest(channel_point=channel_point, sat_per_vbyte=target_fee)):
                             messages.success(request, 'Channel gracefully closed! Closing TXID: ' + str(response.close_pending.txid[::-1].hex()) + ':' + str(response.close_pending.output_index))
                             break
                 else:
@@ -3026,7 +3026,7 @@ def open_channel(request):
                     error_msg = error[details_index:debug_error_index]
                     return Response({'error': 'Error connecting to new peer: ' + error_msg})
             if connected:
-                for response in stub.OpenChannel(ln.OpenChannelRequest(node_pubkey=bytes.fromhex(peer_pubkey), local_funding_amount=serializer.validated_data['local_amt'], sat_per_byte=serializer.validated_data['sat_per_byte'])):
+                for response in stub.OpenChannel(ln.OpenChannelRequest(node_pubkey=bytes.fromhex(peer_pubkey), local_funding_amount=serializer.validated_data['local_amt'], sat_per_vbyte=serializer.validated_data['sat_per_byte'])):
                     return Response({'message': 'Channel created! Funding TXID: ' + str(response.chan_pending.txid[::-1].hex()) + ':' + str(response.chan_pending.output_index)})
         except Exception as e:
             error = str(e)
@@ -3062,7 +3062,7 @@ def close_channel(request):
                     for response in stub.CloseChannel(ln.CloseChannelRequest(channel_point=channel_point, force=True)):
                         return Response({'message': 'Channel force closed! Closing TXID: ' + str(response.close_pending.txid[::-1].hex()) + ':' + str(response.close_pending.output_index)})
                 else:
-                    for response in stub.CloseChannel(ln.CloseChannelRequest(channel_point=channel_point, sat_per_byte=target_fee)):
+                    for response in stub.CloseChannel(ln.CloseChannelRequest(channel_point=channel_point, sat_per_vbyte=target_fee)):
                         return Response({'message': 'Channel gracefully closed! Closing TXID: ' + str(response.close_pending.txid[::-1].hex()) + ':' + str(response.close_pending.output_index)})
             else:
                 return Response({'error': 'Channel ID is not valid.'})
