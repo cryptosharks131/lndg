@@ -149,7 +149,7 @@
   }
   document.addEventListener('DOMContentLoaded', async () => {
     const _7days_ago = new Date(new Date().setDate(new Date().getDate()-7)).toISOString().substring(0,19)
-    const resp = await GET('channels', {data: {is_open:true, private:false, auto_rebalance:'{{request.GET.auto_rebalance}}', is_active:'{{request.GET.is_active}}'}})
+    const resp = await GET('channels', {data: {is_open:true, private:false, auto_rebalance:'{{request.GET.auto_rebalance|escapejs}}', is_active:'{{request.GET.is_active|escapejs}}'}})
     const rebal_stats = GET('rebalance_stats', {method: 'GET', data: {}})
     const container = byId("rebalances_container")
     if (resp.results.length == 0){
