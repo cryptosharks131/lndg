@@ -50,7 +50,8 @@ def network_links():
 
 def get_tx_fees(txid):
     base_url = network_links() + ('/testnet' if settings.LND_NETWORK == 'testnet' else '') + '/api/tx/'
-    request_data = get(base_url + txid).json()
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'}
+    request_data = get(base_url + txid, headers=headers, timeout=10).json()
     fee = request_data['fee']
     return fee
 
