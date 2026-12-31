@@ -407,3 +407,53 @@ Configure Auto-Rebalancer (AR) globally:
 
 ![image](https://user-images.githubusercontent.com/38626122/134045287-086d56e3-5959-4f5f-a06e-cb6d2ac4957c.png)
 
+### Remote `channel.db` Size Monitoring (Push Mode & Hardened SSH)
+
+When running LNDg on a remote host (e.g., a VPS connected over WireGuard/VPN), LNDg supports two modes for reporting `channel.db` size on the home screen (`RemoteFSEnabled=1`):
+
+1. **Push Mode (Recommended — Zero SSH, Zero Inbound Ports on the LND Node):**
+   - Set `RemoteFSEnabled=1` and `RemoteFSMode=push` in `/api/settings/` (optional: `RemoteFSMaxAge=900` seconds before stale).
+   - Provide a random bearer token (`>= 16` chars, e.g., `openssl rand -hex 32`) on the LNDg server via **one** of:
+     - Systemd `LoadCredential=remote_db_push_token:/etc/lndg/remote-db-push.token` (`0600`)
+     - `LNDG_REMOTE_DB_PUSH_TOKEN_FILE=/etc/lndg/remote-db-push.token` (or `REMOTE_DB_PUSH_TOKEN_FILE` in `lndg/settings.py`)
+     - `LNDG_REMOTE_DB_PUSH_TOKEN=<token>` (or `REMOTE_DB_PUSH_TOKEN` in `lndg/settings.py`)
+     - The token is intentionally **never** stored in `LocalSettings` so it cannot be read via `/api/settings/`.
+   - On the LND node, run a hardened 5-minute systemd timer that cannot access `admin.macaroon` or `wallet.db`:
+     ```ini
+     # /etc/systemd/system/lnd-db-size-push.service
+     [Unit]
+     Description=Push LND channel.db size to remote LNDg
+
+     [Service]
+     Type=oneshot
+     DynamicUser=yes
+     SupplementaryGroups=lnd
+     ProtectSystem=strict
+     ProtectHome=yes
+     PrivateTmp=yes
+     NoNewPrivileges=yes
+     CapabilityBoundingSet=
+     InaccessiblePaths=/data/lnd/data/chain
+     ReadOnlyPaths=/data/lnd/data/graph/mainnet/channel.db
+     LoadCredential=push_token:/etc/lnd-db-size/token
+     IPAddressDeny=any
+     IPAddressAllow=<LNDG_WG_IP>/32
+     ExecStart=/usr/local/bin/push-lnd-db-size.sh
+     ```
+     Where `/usr/local/bin/push-lnd-db-size.sh` (`chmod 0755`) passes the token via stdin (`curl -K -`) so it never appears in process listings:
+     ```bash
+     #!/usr/bin/env bash
+     set -euo pipefail
+     sz="$(stat -c %s /data/lnd/data/graph/mainnet/channel.db)"
+     tok="$(tr -d '\r\n' < "${CREDENTIALS_DIRECTORY}/push_token")"
+     printf 'header = "Authorization: Bearer %s"\n' "$tok" | \
+       curl -fsS --max-time 5 -K - -X POST \
+         -H "Content-Type: application/json" \
+         -d "{\"size_bytes\": ${sz}}" \
+         "http://<LNDG_WG_IP>:8000/api/remote-db-size/"
+     ```
+2. **Hardened SSH Mode (`RemoteFSMode=ssh`, default for backwards compatibility):**
+   - Uses explicit 5s connect/banner/auth timeouts, guaranteed `try/finally` socket cleanup, and a 60s in-memory cache.
+   - Optionally pin a dedicated SSH key with `LNDG_REMOTE_FS_KEY_PATH` (disables implicit key/agent probing).
+
+
