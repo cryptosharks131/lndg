@@ -8,8 +8,8 @@ from django_filters import FilterSet, CharFilter, DateTimeFilter, NumberFilter
 from datetime import datetime, timedelta
 from rest_framework import viewsets
 from rest_framework.response import Response
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from .forms import *
 from .serializers import *
 from .models import Payments, PaymentHops, Invoices, Forwards, Channels, Rebalancer, LocalSettings, Peers, Onchain, Closures, Resolutions, PendingHTLCs, FailedHTLCs, Autopilot, Autofees, InboundFeeLog, PendingChannels, AvoidNodes, PeerEvents, HistFailedHTLC, TradeSales
@@ -28,6 +28,13 @@ from pandas import DataFrame, merge
 from requests import get
 from secrets import token_bytes
 from trade import create_trade_details
+from gui.remote_db import (
+    get_channeldb_file_size as _get_channeldb_file_size,
+    get_remote_db_push_token,
+    parse_size_bytes,
+    record_pushed_db_size,
+    verify_push_token,
+)
 import af
 import logging
 logger = logging.getLogger('django.lndg')
@@ -2731,99 +2738,27 @@ def forwards_summary(request):
     return Response({'results': summary_out.union(summary_in)})
 
 def get_channeldb_file_size():
+    return _get_channeldb_file_size(LocalSettings, settings, logger)
+
+@api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def remote_db_size(request):
+    expected_token = get_remote_db_push_token(settings, logger)
+    if not expected_token:
+        return Response({'error': 'Remote DB push token not configured'}, status=503)
+
+    auth_header = request.META.get('HTTP_AUTHORIZATION', '')
+    if not verify_push_token(auth_header, expected_token):
+        return Response({'error': 'Unauthorized'}, status=401)
+
     try:
-        # Create the Enable setting if it doesn't exist ---
-        enabled_setting = LocalSettings.objects.filter(key='RemoteFSEnabled').first()
-        if not enabled_setting:
-            LocalSettings.objects.create(key='RemoteFSEnabled', value='0')  # Default: disabled
-            # IMPORTANT: We do NOT create other settings here.
-            # Only once enabled at /api/settings/RemoteFSEnabled/, we create the rest to avoid boilerplate
-            enabled = False  # Since we just created it, it's disabled.
-        else:
-            # Read the Enable setting ---
-            enabled = bool(int(LocalSettings.objects.get(key='RemoteFSEnabled').value))
+        size_bytes = parse_size_bytes(request.data)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=400)
 
-        if enabled:
-            # Only import paramiko if enabled
-            import paramiko
-
-            # Create connection settings only if enabled AND they don't exist ---
-            host = LocalSettings.objects.filter(key='RemoteFSHost').first()
-            if not host:
-                LocalSettings.objects.create(key='RemoteFSHost', value='')
-                host_value = LocalSettings.objects.get(key='RemoteFSHost').value
-            else:
-                host_value = host.value
-
-            user = LocalSettings.objects.filter(key='RemoteFSUser').first()
-            if not user:
-                LocalSettings.objects.create(key='RemoteFSUser', value='')
-                user_value = LocalSettings.objects.get(key='RemoteFSUser').value
-            else:
-                user_value = user.value
-
-            port = LocalSettings.objects.filter(key='RemoteFSPort').first()
-            if not port:
-                LocalSettings.objects.create(key='RemoteFSPort', value='22')  # Default SSH port
-                port_value = LocalSettings.objects.get(key='RemoteFSPort').value
-            else:
-                port_value = port.value
-
-            db_path = LocalSettings.objects.filter(key='RemoteFSPath').first()
-            if not db_path:
-                default_path = '/home/admin/.lnd/data/graph/mainnet/channel.db'
-                LocalSettings.objects.create(key='RemoteFSPath', value=default_path)
-                db_path_value = LocalSettings.objects.get(key='RemoteFSPath').value
-            else:
-                db_path_value = db_path.value
-
-            # Read the connection settings ---
-            port = int(port_value)  # Ensure port is an integer
-            channel_db_path = db_path_value if db_path_value else settings.LND_DATABASE_PATH # Use settings path if db path is blank
-
-            # Check for required settings
-            if not host_value or not user_value:
-                logger.error('Error: Remote file size enabled, but host or user is not set')
-                return round(path.getsize(path.expanduser(settings.LND_DATABASE_PATH))*0.000000001, 3)
-
-            # --- Paramiko logic ---
-            try:
-                # Create SSH client
-                ssh = paramiko.SSHClient()
-                ssh.load_system_host_keys()
-                ssh.set_missing_host_key_policy(paramiko.RejectPolicy())
-
-                # Connect to the remote host (eg 10.1.1.2, lnd, 22)
-                ssh.connect(hostname=host_value, username=user_value, port=port)
-
-                # Open an SFTP session
-                sftp = ssh.open_sftp()
-
-                # Get file stats
-                file_stat = sftp.stat(channel_db_path)
-
-                # Get file size
-                file_size_bytes = file_stat.st_size
-
-                # Close connections
-                sftp.close()
-                ssh.close()
-
-                return round(file_size_bytes * 0.000000001, 3)
-
-            except Exception as e:
-                logger.error(f'Error retrieving file size with paramiko: {str(e)}')
-                return round(path.getsize(path.expanduser(settings.LND_DATABASE_PATH))*0.000000001, 3) # Fallback
-            # --- End Paramiko logic ---
-
-        else:
-            # Use the original default behavior (local file size)
-            return round(path.getsize(path.expanduser(settings.LND_DATABASE_PATH))*0.000000001, 3)
-
-    except Exception as e:
-        # Handle exceptions
-        logger.error(f'Error retrieving channel.db file size: {str(e)}')
-        return 0
+    result = record_pushed_db_size(size_bytes, LocalSettings)
+    return Response(result, status=200)
 
 @api_view(['GET'])
 @is_login_required(permission_classes([IsAuthenticated]), settings.LOGIN_REQUIRED)
